@@ -1,0 +1,939 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GFA: Grand Faith Auto</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#15191d;color:white;font-family:Arial,sans-serif;overflow:hidden}
+#hud{height:65px;background:#202a30;display:flex;align-items:center;justify-content:space-around;gap:10px;padding:8px;font-weight:bold;flex-wrap:wrap}
+.stat{background:#34434b;padding:9px 13px;border-radius:8px}
+#game{display:block;width:100vw;height:calc(100vh - 65px);background:#83b96b}
+#hint{position:fixed;bottom:12px;left:12px;background:#101820dd;padding:12px;border-radius:8px;font-size:13px;line-height:1.6;pointer-events:none}
+#overlay{display:none;position:fixed;inset:65px 0 0;background:#000b;z-index:10;align-items:center;justify-content:center;padding:15px}
+#panel{background:#26343c;border:2px solid #8799a1;border-radius:12px;width:min(850px,96vw);max-height:90vh;overflow:auto;padding:18px}
+#panel h2{margin-top:0;color:#f4d47a}
+#panelContent{line-height:1.5}
+#choices{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}
+button{background:#e0b95e;color:#172026;border:0;border-radius:7px;padding:11px 15px;font-weight:bold;cursor:pointer}
+button:hover{background:#ffe29a}
+button.secondary{background:#82959d;color:#101820}
+button:disabled{opacity:.5}
+#churchCanvas{display:none;width:100%;height:auto;max-height:55vh;object-fit:contain;background:#d8d4c8;border:3px solid #111;margin-top:12px}
+#mapCanvas{width:100%;height:auto;background:#9ac77e;border:3px solid #111}
+#toast{position:fixed;top:78px;left:50%;transform:translateX(-50%);background:#111e;padding:12px 20px;border-radius:8px;display:none;z-index:20}
+.small{font-size:13px;color:#cbd5d9}
+</style>
+</head>
+<body>
+
+<div id="hud">
+ <div class="stat">💵 $<span id="money">500</span></div>
+ <div class="stat">✝ Faith: <span id="faith">50</span></div>
+ <div class="stat">📖 Educated: <span id="educated">0</span></div>
+ <div class="stat">🚨 Wanted: <span id="wanted">0</span></div>
+ <div class="stat">🏛 Government Attention: <span id="attention">0</span></div>
+ <div class="stat">⭐ Level: <span id="level">1</span></div>
+</div>
+
+<canvas id="game" width="1000" height="620"></canvas>
+
+<div id="hint">
+ <b>CONTROLS</b><br>
+ WASD / Arrows: Move<br>
+ E: Interact<br>
+ F: Enter / Exit vehicle<br>
+ P: Pray<br>
+ G: Share the Gospel<br>
+ M: Map<br>
+ Space: Brake<br>
+ Shift: Sprint
+</div>
+
+<div id="toast"></div>
+
+<div id="overlay">
+ <div id="panel">
+  <h2 id="panelTitle">GFA</h2>
+  <div id="panelContent"></div>
+  <canvas id="churchCanvas" width="1000" height="880"></canvas>
+  <div id="choices"></div>
+ </div>
+</div>
+
+<script>
+"use strict";
+
+/* =========================
+   GAME DATA
+========================= */
+
+const game = document.getElementById("game");
+const ctx = game.getContext("2d");
+const churchCanvas = document.getElementById("churchCanvas");
+const churchCtx = churchCanvas.getContext("2d");
+
+const WORLD_W = 3200;
+const WORLD_H = 2400;
+
+let money = 500;
+let faith = 50;
+let educated = 0;
+let wanted = 0;
+let attention = 0;
+let level = 1;
+
+let inside = null;
+let dialogueOpen = false;
+let inCar = false;
+let mapOpen = false;
+let lastTime = 0;
+
+const player = {
+ x:480,y:1100,speed:3.2,face:"down",
+ moving:false,walk:0
+};
+
+const car = {
+ x:530,y:1100,speed:0,angle:0
+};
+
+const keys = {};
+
+const districts = [
+ {name:"Grace Town",x:400,y:400,w:950,h:650},
+ {name:"Downtown Saint City",x:1400,y:300,w:900,h:850},
+ {name:"Paradise Beach",x:2400,y:100,w:800,h:850},
+ {name:"Little Havana",x:200,y:1200,w:1000,h:850},
+ {name:"Palm Mall District",x:1350,y:1250,w:850,h:850},
+ {name:"Eden Park",x:2250,y:1150,w:850,h:650}
+];
+
+const places = [
+ {name:"Grace Church",x:700,y:650,type:"church",color:"#e8dfca"},
+ {name:"City Hall",x:1770,y:550,type:"government",color:"#9babb5"},
+ {name:"Paradise Beach",x:2800,y:500,type:"beach",color:"#e8d68a"},
+ {name:"Palm Shopping Mall",x:1700,y:1500,type:"mall",color:"#c8a4d8"},
+ {name:"Little Havana Cafe",x:600,y:1500,type:"cafe",color:"#c58b58"},
+ {name:"Saint City Stadium",x:2550,y:1450,type:"stadium",color:"#b9c5bd"},
+ {name:"Eden Park",x:2600,y:1800,type:"park",color:"#58a75a"},
+ {name:"Sunset Car Dealership",x:1050,y:1900,type:"dealer",color:"#a3bdca"},
+ {name:"Saint City Police Department",x:1770,y:820,type:"police",color:"#597a9c"},
+ {name:"Saint City Fire Department",x:1520,y:850,type:"fire",color:"#c85b4b"},
+ {name:"Your Home",x:480,y:1100,type:"home",color:"#d4a16d"},
+ {name:"Saint City Bank",x:1900,y:700,type:"bank",color:"#b7a77d"}
+];
+
+const residents = [
+ {name:"Marcus Reed",job:"Mechanic",x:900,y:1000,color:"#486c9c"},
+ {name:"Sarah Brooks",job:"Nurse",x:1200,y:800,color:"#c77e9d"},
+ {name:"Daniel Carter",job:"Teacher",x:1450,y:1100,color:"#7b9d64"},
+ {name:"Elena Ruiz",job:"Cafe Owner",x:620,y:1550,color:"#c58b58"},
+ {name:"Pastor James",job:"Pastor",x:760,y:700,color:"#5c6c8d"}
+];
+
+let crops = [
+ {x:300,y:1750,stage:0,planted:false},
+ {x:370,y:1750,stage:0,planted:false},
+ {x:440,y:1750,stage:0,planted:false},
+ {x:510,y:1750,stage:0,planted:false}
+];
+
+const bibleBooks = [
+"Genesis","Exodus","Leviticus","Numbers","Deuteronomy",
+"Joshua","Judges","Ruth","1 Samuel","2 Samuel","1 Kings",
+"2 Kings","1 Chronicles","2 Chronicles","Ezra","Nehemiah",
+"Esther","Job","Psalms","Proverbs","Ecclesiastes",
+"Song of Solomon","Isaiah","Jeremiah","Lamentations",
+"Ezekiel","Daniel","Hosea","Joel","Amos","Obadiah",
+"Jonah","Micah","Nahum","Habakkuk","Zephaniah",
+"Haggai","Zechariah","Malachi","Matthew","Mark","Luke",
+"John","Acts","Romans","1 Corinthians","2 Corinthians",
+"Galatians","Ephesians","Philippians","Colossians",
+"1 Thessalonians","2 Thessalonians","1 Timothy","2 Timothy",
+"Titus","Philemon","Hebrews","James","1 Peter","2 Peter",
+"1 John","2 John","3 John","Jude","Revelation"
+];
+
+const passages = {
+ "Romans 5:8":"But God proves his own love for us in that while we were still sinners, Christ died for us.",
+ "John 1:1":"In the beginning was the Word, and the Word was with God, and the Word was God.",
+ "John 14:6":"Jesus told him, I am the way, the truth, and the life. No one comes to the Father except through me.",
+ "Romans 10:9":"If you confess with your mouth, Jesus is Lord, and believe in your heart that God raised him from the dead, you will be saved.",
+ "Matthew 28:19-20":"Go, therefore, and make disciples of all nations, baptizing them in the name of the Father and of the Son and of the Holy Spirit, teaching them to observe everything I have commanded you."
+};
+
+const sermons = [
+ {title:"The Good News: Jesus Saves",verse:"Romans 5:8",text:"God loved us before we ever deserved it. Jesus died for sinners, and salvation is a gift of grace."},
+ {title:"The Great Commission",verse:"Matthew 28:19-20",text:"Jesus calls His followers to make disciples and teach people to obey His commands."},
+ {title:"A Living Hope",verse:"1 Peter 1:3",text:"Because Jesus rose from the dead, believers have a living hope."}
+];
+
+const apologetics = [
+ ["God Exists","Romans 1:19–20","Creation points beyond itself to its Creator."],
+ ["Jesus Is God","John 1:1–14","The Word was God and became flesh."],
+ ["The Resurrection","1 Corinthians 15:3–8","The resurrection is central to the Christian faith."],
+ ["The Bible","2 Timothy 3:16–17","Scripture is God-breathed and useful for teaching."],
+ ["Suffering","Romans 8:18–25","Christian hope looks forward to God's promised restoration."],
+ ["Jesus Is the Way","John 14:6","Jesus identifies Himself as the way to the Father."]
+];
+
+/* =========================
+   USER INTERFACE
+========================= */
+
+function updateHUD(){
+ document.getElementById("money").textContent=money;
+ document.getElementById("faith").textContent=faith;
+ document.getElementById("educated").textContent=educated;
+ document.getElementById("wanted").textContent=wanted;
+ document.getElementById("attention").textContent=attention;
+ level=Math.max(1,Math.floor(faith/10));
+ document.getElementById("level").textContent=level;
+}
+
+function toast(message){
+ const el=document.getElementById("toast");
+ el.textContent=message;
+ el.style.display="block";
+ clearTimeout(toast.timer);
+ toast.timer=setTimeout(()=>el.style.display="none",2200);
+}
+
+function show(title,content,buttons=[]){
+ dialogueOpen=true;
+ document.getElementById("panelTitle").textContent=title;
+ document.getElementById("panelContent").innerHTML=content;
+ const choices=document.getElementById("choices");
+ choices.innerHTML="";
+ buttons.forEach(b=>{
+  const btn=document.createElement("button");
+  btn.textContent=b.text;
+  if(b.secondary)btn.className="secondary";
+  btn.onclick=()=>b.action();
+  choices.appendChild(btn);
+ });
+ const close=document.createElement("button");
+ close.textContent="Back";
+ close.className="secondary";
+ close.onclick=closePanel;
+ choices.appendChild(close);
+ document.getElementById("overlay").style.display="flex";
+}
+
+function closePanel(){
+ if(inside==="church"){
+  showChurch();
+  return;
+ }
+ dialogueOpen=false;
+ document.getElementById("overlay").style.display="none";
+ churchCanvas.style.display="none";
+}
+
+function setMission(message){
+ toast("Mission: "+message);
+}
+
+/* =========================
+   CITY DRAWING
+========================= */
+
+function drawRoads(){
+ ctx.fillStyle="#52585a";
+ for(let x=100;x<WORLD_W;x+=300){
+  ctx.fillRect(x,0,75,WORLD_H);
+ }
+ for(let y=100;y<WORLD_H;y+=300){
+  ctx.fillRect(0,y,WORLD_W,75);
+ }
+ ctx.strokeStyle="#e8d77b";
+ ctx.lineWidth=3;
+ ctx.setLineDash([20,18]);
+ for(let x=135;x<WORLD_W;x+=300){
+  ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,WORLD_H);ctx.stroke();
+ }
+ for(let y=135;y<WORLD_H;y+=300){
+  ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(WORLD_W,y);ctx.stroke();
+ }
+ ctx.setLineDash([]);
+}
+
+function drawWorld(){
+ ctx.fillStyle="#83b96b";
+ ctx.fillRect(0,0,WORLD_W,WORLD_H);
+
+ // Beach
+ ctx.fillStyle="#e6d18a";
+ ctx.fillRect(2600,0,600,950);
+ ctx.fillStyle="#65b9d2";
+ ctx.fillRect(2950,0,250,950);
+
+ drawRoads();
+
+ // District labels
+ ctx.fillStyle="#ffffff99";
+ ctx.font="bold 38px Arial";
+ districts.forEach(d=>ctx.fillText(d.name,d.x,d.y+35));
+
+ // Buildings
+ places.forEach(p=>{
+  ctx.fillStyle=p.color;
+  ctx.fillRect(p.x-45,p.y-35,90,70);
+  ctx.strokeStyle="#293238";
+  ctx.lineWidth=4;
+  ctx.strokeRect(p.x-45,p.y-35,90,70);
+  ctx.fillStyle="#17232a";
+  ctx.font="bold 14px Arial";
+  ctx.textAlign="center";
+  ctx.fillText(p.name,p.x,p.y+58);
+  ctx.textAlign="left";
+ });
+
+ // Farm plots
+ crops.forEach(c=>{
+  ctx.fillStyle="#76502d";
+  ctx.fillRect(c.x-22,c.y-15,44,30);
+  if(c.planted){
+   ctx.fillStyle=c.stage>=2?"#4cb34b":"#8bd65a";
+   ctx.beginPath();
+   ctx.arc(c.x,c.y-8,7+c.stage*3,0,Math.PI*2);
+   ctx.fill();
+  }
+ });
+
+ // Residents
+ residents.forEach(n=>drawCharacter(n.x,n.y,n.color,false,0));
+
+ // Player / vehicle
+ if(inCar){
+  ctx.save();
+  ctx.translate(car.x,car.y);
+  ctx.rotate(car.angle);
+  ctx.fillStyle="#d7dce0";
+  ctx.fillRect(-24,-13,48,26);
+  ctx.fillStyle="#4d7084";
+  ctx.fillRect(-9,-11,20,22);
+  ctx.fillStyle="#171c20";
+  ctx.fillRect(-18,-17,10,5);
+  ctx.fillRect(9,-17,10,5);
+  ctx.fillRect(-18,12,10,5);
+  ctx.fillRect(9,12,10,5);
+  ctx.restore();
+ }else{
+  drawCharacter(player.x,player.y,"#315caa",true,player.walk);
+ }
+}
+
+function drawCharacter(x,y,color,isPlayer,walk){
+ ctx.save();
+ ctx.translate(x,y);
+ const swing=Math.sin(walk)*4;
+ // Shadow
+ ctx.fillStyle="#0003";
+ ctx.beginPath();ctx.ellipse(0,12,13,5,0,0,Math.PI*2);ctx.fill();
+ // Legs
+ ctx.strokeStyle="#252b30";
+ ctx.lineWidth=5;
+ ctx.beginPath();
+ ctx.moveTo(-4,3);ctx.lineTo(-5+swing,13);
+ ctx.moveTo(4,3);ctx.lineTo(5-swing,13);
+ ctx.stroke();
+ // Body
+ ctx.fillStyle=color;
+ ctx.fillRect(-9,-13,18,21);
+ // Arms
+ ctx.strokeStyle=color;
+ ctx.lineWidth=5;
+ ctx.beginPath();
+ ctx.moveTo(-8,-9);ctx.lineTo(-14+swing,-1);
+ ctx.moveTo(8,-9);ctx.lineTo(14-swing,-1);
+ ctx.stroke();
+ // Head
+ ctx.fillStyle="#e5b991";
+ ctx.beginPath();ctx.arc(0,-21,8,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#29231e";
+ ctx.beginPath();ctx.arc(0,-25,8,Math.PI,Math.PI*2);ctx.fill();
+ ctx.restore();
+}
+
+/* =========================
+   MAIN CAMERA AND LOOP
+========================= */
+
+function draw(){
+ ctx.clearRect(0,0,game.width,game.height);
+ if(inside==="church")return;
+ const targetX=inCar?car.x:player.x;
+ const targetY=inCar?car.y:player.y;
+ const camX=Math.max(0,Math.min(WORLD_W-game.width,targetX-game.width/2));
+ const camY=Math.max(0,Math.min(WORLD_H-game.height,targetY-game.height/2));
+ ctx.save();
+ ctx.translate(-camX,-camY);
+ drawWorld();
+ ctx.restore();
+}
+
+function update(dt){
+ if(dialogueOpen||mapOpen)return;
+ if(inside==="church"){
+  updateChurch(dt);
+  return;
+ }
+
+ const step=player.speed*(keys.Shift?1.6:1);
+ let dx=0,dy=0;
+ if(keys.ArrowUp||keys.w)dy-=1;
+ if(keys.ArrowDown||keys.s)dy+=1;
+ if(keys.ArrowLeft||keys.a)dx-=1;
+ if(keys.ArrowRight||keys.d)dx+=1;
+
+ player.moving=dx!==0||dy!==0;
+ if(player.moving){
+  const len=Math.hypot(dx,dy);
+  dx/=len;dy/=len;
+  if(inCar){
+   car.speed=Math.min(7,car.speed+0.15);
+   car.angle=Math.atan2(dy,dx);
+   car.x+=dx*step*1.7;
+   car.y+=dy*step*1.7;
+   player.x=car.x;player.y=car.y;
+  }else{
+   player.x+=dx*step;
+   player.y+=dy*step;
+  }
+  player.walk+=0.18*dt/16;
+  player.face=Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up");
+ }else if(inCar){
+  car.speed*=0.94;
+  car.x+=Math.cos(car.angle)*car.speed;
+  car.y+=Math.sin(car.angle)*car.speed;
+  player.x=car.x;player.y=car.y;
+ }
+
+ if(keys[" "]&&inCar)car.speed*=0.75;
+
+ player.x=Math.max(20,Math.min(WORLD_W-20,player.x));
+ player.y=Math.max(20,Math.min(WORLD_H-20,player.y));
+ car.x=Math.max(20,Math.min(WORLD_W-20,car.x));
+ car.y=Math.max(20,Math.min(WORLD_H-20,car.y));
+}
+
+function loop(time){
+ const dt=Math.min(40,time-lastTime||16);
+ lastTime=time;
+ update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+
+/* =========================
+   INTERACTIONS
+========================= */
+
+function nearestPlace(){
+ let best=null,dist=Infinity;
+ places.forEach(p=>{
+  const d=Math.hypot(player.x-p.x,player.y-p.y);
+  if(d<dist){dist=d;best=p;}
+ });
+ return dist<100?best:null;
+}
+
+function nearestResident(){
+ let best=null,dist=Infinity;
+ residents.forEach(n=>{
+  const d=Math.hypot(player.x-n.x,player.y-n.y);
+  if(d<dist){dist=d;best=n;}
+ });
+ return dist<90?best:null;
+}
+
+function interact(){
+ if(dialogueOpen||mapOpen)return;
+ if(inside==="church"){churchInteract();return;}
+
+ const resident=nearestResident();
+ if(resident){
+  show(resident.name,
+   resident.name+" is a "+resident.job+". What would you like to talk about?",
+   [
+    {text:"Talk about faith",action:()=>show(resident.name,"Faith is an important part of life. What do you think about Jesus?",[{text:"Share the Gospel",action:shareGospel}])},
+    {text:"Say hello",action:()=>{toast("You greeted "+resident.name+".");closePanel();}}
+   ]);
+  return;
+ }
+
+ const p=nearestPlace();
+ if(!p){toast("Nothing nearby to interact with.");return;}
+
+ switch(p.type){
+  case "church": enterChurch();break;
+  case "home": show("Your Home","Welcome home. Take a break, pray, or review your progress.",[
+   {text:"Pray",action:pray},
+   {text:"Rest",action:()=>{faith=Math.min(100,faith+2);updateHUD();toast("You rested.");closePanel();}}
+  ]);break;
+  case "government": show("City Hall","The city government is meeting. You can participate in peaceful civic activities.",[
+   {text:"Peaceful community meeting",action:()=>{attention=Math.max(0,attention-1);faith++;updateHUD();toast("You participated peacefully.");closePanel();}}
+  ]);break;
+  case "bank": bankMenu();break;
+  case "dealer": show("Car Dealership","A vehicle is available for your use.",[{text:"Take a test drive",action:()=>{car.x=player.x+35;car.y=player.y;toast("Vehicle ready. Press F to enter.");closePanel();}}]);break;
+  case "cafe": show("Little Havana Cafe","Elena's cafe is open.",[{text:"Buy a snack ($10)",action:()=>{if(money>=10){money-=10;toast("Snack purchased.");}else toast("Not enough money.");updateHUD();closePanel();}}]);break;
+  default: show(p.name,"You are visiting "+p.name+".");
+ }
+}
+
+function bankMenu(){
+ show("Saint City Bank",
+  "Welcome to Saint City Bank. Manage your in-game money.",
+  [
+   {text:"Check balance",action:()=>show("Bank Balance","Your current balance is $"+money+".")},
+   {text:"Bank Blessing Mission",action:bankBlessing}
+  ]);
+}
+
+function bankBlessing(){
+ show("Bank Blessing Mission",
+  "A fictional GFA mission: pray for the people working at the bank and for the bank to serve its community well.",
+  [
+   {text:"Pray for the bank",action:()=>{
+    faith=Math.min(100,faith+5);
+    money+=10000;
+    updateHUD();
+    show("Mission Complete","You prayed for the bank and its employees. The bank's fictional community grant awards you $10,000 in-game!");
+   }}
+  ]);
+}
+
+function enterChurch(){
+ inside="church";
+ player.x=850;
+ player.y=390;
+ player.face="down";
+ showChurch();
+}
+
+function leaveChurch(){
+ inside=null;
+ churchCanvas.style.display="none";
+ dialogueOpen=false;
+ document.getElementById("overlay").style.display="none";
+ player.x=700;
+ player.y=730;
+ setMission("Explore Saint City");
+}
+
+function pray(){
+ faith=Math.min(100,faith+2);
+ updateHUD();
+ toast("You spent a moment in prayer. Faith +2.");
+}
+
+function shareGospel(){
+ faith=Math.min(100,faith+2);
+ attention=Math.min(100,attention+1);
+ updateHUD();
+ show("Sharing the Gospel",
+ "You shared the good news of Jesus in a peaceful conversation. Remember to speak with kindness and respect.",
+ [{text:"Continue",action:closePanel}]);
+}
+
+function toggleCar(){
+ if(inside||dialogueOpen)return;
+ if(inCar){
+  inCar=false;
+  player.x=car.x+35;
+  player.y=car.y;
+  toast("You exited the vehicle.");
+ }else if(Math.hypot(player.x-car.x,player.y-car.y)<90){
+  inCar=true;
+  toast("You entered the vehicle.");
+ }else{
+  toast("Get closer to your vehicle first.");
+ }
+}
+
+/* =========================
+   CHURCH INTERIOR
+========================= */
+
+const churchObjects=[
+ {name:"Pulpit",x:500,y:120,type:"pulpit"},
+ {name:"Bible",x:500,y:205,type:"bible"},
+ {name:"Welcome Desk",x:170,y:400,type:"welcome"},
+ {name:"Fellowship Tables",x:790,y:400,type:"fellowship"},
+ {name:"Bible Study Classroom 1",x:170,y:650,type:"study"},
+ {name:"Bible Study Classroom 2",x:790,y:650,type:"study"},
+ {name:"Church Exit",x:850,y:430,type:"exit"}
+];
+
+const churchPlayer={x:850,y:390,walk:0};
+
+function drawChurch(){
+ const c=churchCtx;
+ c.clearRect(0,0,1000,880);
+ c.fillStyle="#d8d4c8";
+ c.fillRect(0,0,1000,880);
+
+ // Room outlines
+ c.strokeStyle="#151515";
+ c.lineWidth=9;
+ c.strokeRect(20,20,960,840);
+ c.beginPath();
+ c.moveTo(20,300);c.lineTo(980,300);
+ c.moveTo(20,550);c.lineTo(980,550);
+ c.moveTo(340,300);c.lineTo(340,550);
+ c.moveTo(660,300);c.lineTo(660,550);
+ c.moveTo(340,550);c.lineTo(340,860);
+ c.moveTo(660,550);c.lineTo(660,860);
+ c.stroke();
+
+ // Sanctuary
+ c.fillStyle="#eee9dc";
+ c.fillRect(30,30,940,260);
+ c.fillStyle="#8a6448";
+ c.fillRect(420,65,160,75);
+ c.fillStyle="#f2d67d";
+ c.fillRect(488,75,24,55);
+ c.fillStyle="#6c4633";
+ c.fillRect(465,170,70,12);
+ c.fillRect(485,140,30,30);
+ c.fillStyle="#303b45";
+ c.font="bold 24px Arial";
+ c.fillText("SANCTUARY",420,260);
+
+ // Lobby
+ c.fillStyle="#d0c9b9";
+ c.fillRect(30,310,300,230);
+ c.fillStyle="#5c4434";
+ c.fillRect(90,390,180,45);
+ c.fillStyle="#222";
+ c.font="bold 22px Arial";
+ c.fillText("LOBBY",130,350);
+ c.fillText("WELCOME",130,475);
+
+ // Fellowship
+ c.fillStyle="#d7d0c2";
+ c.fillRect(670,310,300,230);
+ c.fillStyle="#8b6849";
+ c.fillRect(720,380,200,45);
+ c.fillRect(740,455,160,35);
+ c.fillStyle="#222";
+ c.fillText("FELLOWSHIP HALL",690,350);
+
+ // Classrooms
+ c.fillStyle="#ded7c9";
+ c.fillRect(30,560,300,290);
+ c.fillRect(670,560,300,290);
+ c.fillStyle="#72543d";
+ c.fillRect(90,650,180,50);
+ c.fillRect(720,650,180,50);
+ c.fillStyle="#222";
+ c.fillText("BIBLE STUDY 1",80,610);
+ c.fillText("BIBLE STUDY 2",720,610);
+
+ // Object labels
+ churchObjects.forEach(o=>{
+  c.fillStyle="#222";
+  c.font="bold 16px Arial";
+  c.fillText(o.name,o.x-60,o.y-28);
+ });
+
+ drawCharacterOn(c,churchPlayer.x,churchPlayer.y,"#315caa",churchPlayer.walk);
+}
+
+function drawCharacterOn(c,x,y,color,walk){
+ c.save();
+ c.translate(x,y);
+ const swing=Math.sin(walk)*4;
+ c.fillStyle="#0003";
+ c.beginPath();c.ellipse(0,10,12,5,0,0,Math.PI*2);c.fill();
+ c.strokeStyle="#242a30";c.lineWidth=5;
+ c.beginPath();
+ c.moveTo(-4,0);c.lineTo(-5+swing,11);
+ c.moveTo(4,0);c.lineTo(5-swing,11);
+ c.stroke();
+ c.fillStyle=color;c.fillRect(-9,-16,18,20);
+ c.strokeStyle=color;c.lineWidth=5;
+ c.beginPath();
+ c.moveTo(-8,-12);c.lineTo(-13+swing,-3);
+ c.moveTo(8,-12);c.lineTo(13-swing,-3);
+ c.stroke();
+ c.fillStyle="#e5b991";
+ c.beginPath();c.arc(0,-24,8,0,Math.PI*2);c.fill();
+ c.fillStyle="#29231e";
+ c.beginPath();c.arc(0,-28,8,Math.PI,Math.PI*2);c.fill();
+ c.restore();
+}
+
+function updateChurch(dt){
+ let dx=0,dy=0;
+ if(keys.ArrowUp||keys.w)dy=-1;
+ if(keys.ArrowDown||keys.s)dy=1;
+ if(keys.ArrowLeft||keys.a)dx=-1;
+ if(keys.ArrowRight||keys.d)dx=1;
+ if(dx||dy){
+  const len=Math.hypot(dx,dy);
+  churchPlayer.x+=dx/len*2.8;
+  churchPlayer.y+=dy/len*2.8;
+  churchPlayer.walk+=0.2*dt/16;
+ }
+ churchPlayer.x=Math.max(35,Math.min(965,churchPlayer.x));
+ churchPlayer.y=Math.max(35,Math.min(845,churchPlayer.y));
+ drawChurch();
+}
+
+function churchInteract(){
+ let best=null,dist=Infinity;
+ churchObjects.forEach(o=>{
+  const d=Math.hypot(churchPlayer.x-o.x,churchPlayer.y-o.y);
+  if(d<dist){dist=d;best=o;}
+ });
+ if(!best||dist>90){toast("Move closer to something in the church.");return;}
+
+ switch(best.type){
+  case "pulpit":showSermons();break;
+  case "bible":openBible();break;
+  case "welcome":showChurch();break;
+  case "fellowship":show("Fellowship Hall","Spend time with other people from the church.",[{text:"Encourage someone",action:()=>{faith=Math.min(100,faith+1);updateHUD();closePanel();}}]);break;
+  case "study":sermonPrep();break;
+  case "exit":leaveChurch();break;
+ }
+}
+
+function showChurch(){
+ inside="church";
+ show("Grace Church",
+  "Welcome to Grace Church! Explore the sanctuary, read the Bible, prepare sermons, and visit the fellowship hall.",
+  [
+   {text:"Preach",action:showSermons},
+   {text:"Sermon Prep",action:sermonPrep},
+   {text:"Read the Bible",action:openBible},
+   {text:"Church Exit",action:leaveChurch}
+  ]);
+ churchCanvas.style.display="block";
+ drawChurch();
+}
+
+/* =========================
+   SERMONS AND BIBLE
+========================= */
+
+function showSermons(){
+ show("Prepare to Preach",
+  "Choose a sermon to deliver from the pulpit.",
+  sermons.map(s=>({
+   text:s.title,
+   action:()=>deliverSermon(s)
+  })));
+}
+
+function deliverSermon(s){
+ show(s.title,
+  "<b>"+s.verse+"</b><p>"+(passages[s.verse]||s.text)+"</p><p>"+s.text+"</p>",
+  [{text:"Finish Sermon",action:()=>{
+   faith=Math.min(100,faith+3);
+   educated=Math.min(100,educated+2);
+   updateHUD();
+   toast("Sermon delivered. Faith and education increased.");
+   showChurch();
+  }}]);
+}
+
+function sermonPrep(){
+ show("Sermon Preparation",
+  "Study Scripture and prepare a message before preaching.",
+  [
+   {text:"Study Romans 5:8",action:()=>studyVerse("Romans 5:8")},
+   {text:"Study Matthew 28:19–20",action:()=>studyVerse("Matthew 28:19-20")},
+   {text:"Study John 14:6",action:()=>studyVerse("John 14:6")}
+  ]);
+}
+
+function studyVerse(ref){
+ const text=passages[ref]||"Read this passage in your Bible.";
+ show("Sermon Study",
+  "<b>"+ref+"</b><p>"+text+"</p><p>Think about the meaning of the passage and how it connects to the Gospel.</p>",
+  [{text:"Complete Study",action:()=>{
+   educated=Math.min(100,educated+3);
+   updateHUD();
+   toast("Study completed. Educated +3.");
+   sermonPrep();
+  }}]);
+}
+
+function openBible(){
+ show("The Bible",
+  "Choose a book of the Bible. This game includes the complete list of 66 books and a selection of sample passages. It does not contain the full text of every chapter.",
+  bibleBooks.map(book=>({
+   text:book,
+   action:()=>openBook(book)
+  })));
+}
+
+function openBook(book){
+ const sample=Object.entries(passages);
+ show(book,
+  "Select a sample passage to read. For the full text, use a complete Bible translation.",
+  sample.map(([ref,text])=>({
+   text:ref,
+   action:()=>show(ref,"<p>"+text+"</p>")
+  })));
+}
+
+/* =========================
+   APOLOGETICS
+========================= */
+
+function openApologetics(){
+ show("Christian Apologetics",
+  "Choose a topic to discuss with a resident.",
+  apologetics.map(a=>({
+   text:a[0],
+   action:()=>show(a[0],"<b>"+a[1]+"</b><p>"+a[2]+"</p>",[
+    {text:"Study this topic",action:()=>{
+     educated=Math.min(100,educated+2);
+     updateHUD();
+     toast("Apologetics study completed.");
+     closePanel();
+    }}
+   ])
+  })));
+}
+
+/* =========================
+   FARMING
+========================= */
+
+function farmInteract(){
+ let nearest=null,dist=Infinity;
+ crops.forEach(c=>{
+  const d=Math.hypot(player.x-c.x,player.y-c.y);
+  if(d<dist){dist=d;nearest=c;}
+ });
+ if(!nearest||dist>100){toast("Go to your farm plots.");return;}
+
+ if(!nearest.planted){
+  nearest.planted=true;
+  nearest.stage=0;
+  toast("You planted a crop.");
+ }else if(nearest.stage<3){
+  nearest.stage++;
+  toast("Your crop is growing.");
+ }else{
+  nearest.planted=false;
+  nearest.stage=0;
+  money+=30;
+  updateHUD();
+  toast("Crop harvested! +$30");
+ }
+}
+
+/* =========================
+   MAP
+========================= */
+
+function openMap(){
+ if(mapOpen)return;
+ mapOpen=true;
+ show("Saint City Map",
+  '<canvas id="mapCanvas" width="900" height="600"></canvas><p class="small">Blue dot = your position. Gold squares = locations. The map shows the whole city.</p>',
+  [{text:"Close Map",action:()=>{
+   mapOpen=false;
+   closePanel();
+  }}]);
+ drawMap();
+}
+
+function drawMap(){
+ const canvas=document.getElementById("mapCanvas");
+ if(!canvas)return;
+ const c=canvas.getContext("2d");
+ const sx=canvas.width/WORLD_W;
+ const sy=canvas.height/WORLD_H;
+
+ c.fillStyle="#8ab875";
+ c.fillRect(0,0,canvas.width,canvas.height);
+
+ // Beach
+ c.fillStyle="#e8d18a";
+ c.fillRect(2600*sx,0,600*sx,950*sy);
+ c.fillStyle="#65b9d2";
+ c.fillRect(2950*sx,0,250*sx,950*sy);
+
+ // Roads
+ c.fillStyle="#51585c";
+ for(let x=100;x<WORLD_W;x+=300)c.fillRect(x*sx,0,75*sx,canvas.height);
+ for(let y=100;y<WORLD_H;y+=300)c.fillRect(0,y*sy,canvas.width,75*sy);
+
+ // District labels
+ c.fillStyle="#17251d";
+ c.font="bold 12px Arial";
+ districts.forEach(d=>c.fillText(d.name,d.x*sx,(d.y+55)*sy));
+
+ // Locations
+ places.forEach(p=>{
+  c.fillStyle="#f5d45d";
+  c.fillRect(p.x*sx-5,p.y*sy-5,10,10);
+  c.fillStyle="#111";
+  c.font="10px Arial";
+  c.fillText(p.name,p.x*sx+7,p.y*sy-7);
+ });
+
+ // Farm
+ crops.forEach(crop=>{
+  c.fillStyle="#754b2a";
+  c.fillRect(crop.x*sx-3,crop.y*sy-3,6,6);
+ });
+
+ // Player
+ c.fillStyle="#1265ff";
+ c.beginPath();
+ c.arc(player.x*sx,player.y*sy,7,0,Math.PI*2);
+ c.fill();
+ c.strokeStyle="white";
+ c.lineWidth=2;
+ c.stroke();
+}
+
+/* =========================
+   KEYBOARD
+========================= */
+
+document.addEventListener("keydown",e=>{
+ const key=e.key;
+ keys[key]=true;
+ if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(key))e.preventDefault();
+
+ if(key.toLowerCase()==="e")interact();
+ if(key.toLowerCase()==="f")toggleCar();
+ if(key.toLowerCase()==="p")pray();
+ if(key.toLowerCase()==="g")shareGospel();
+ if(key.toLowerCase()==="m"){
+  if(mapOpen){
+   mapOpen=false;
+   closePanel();
+  }else openMap();
+ }
+ if(key.toLowerCase()==="b")farmInteract();
+ if(key.toLowerCase()==="a"&&e.shiftKey)openApologetics();
+});
+
+document.addEventListener("keyup",e=>{
+ keys[e.key]=false;
+});
+
+/* =========================
+   STARTUP
+========================= */
+
+updateHUD();
+toast("Welcome to Grand Faith Auto!");
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
