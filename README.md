@@ -4,7 +4,7 @@ Welcome to **Grand Faith Auto**, an open-world Christian-themed game!
 
 ## ▶ PLAY THE GAME
 
-[**CLICK HERE TO PLAY THE LATEST VERSION**](https://cooperjlargent-jpg.github.io/Grand-Faith-Auto/index%20(4).html)
+[▶ PLAY GFA VERSION 5](https://cooperjlargent-jpg.github.io/Grand-Faith-Auto/index%20(5).html)
 
 ## About the Game
 
